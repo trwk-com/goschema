@@ -55,6 +55,51 @@ const (
 	String  Type = "string"
 )
 
+func (v BoolOrSchema) MarshalJSON() ([]byte, error) {
+	if v.Schema != nil {
+		return json.Marshal(v.Schema)
+	}
+
+	return json.Marshal(v.Bool)
+}
+
+func (v *BoolOrSchema) UnmarshalJSON(data []byte) error {
+	var schema Schema
+
+	if json.Unmarshal(data, &schema) == nil {
+		v.Schema = &schema
+		return nil
+	}
+
+	return json.Unmarshal(data, &v.Bool)
+}
+
+func (v BoolOrSchema) MarshalYAML() (any, error) {
+	var (
+		node yaml.Node
+		err error
+	)
+
+	if v.Schema != nil {
+		err = node.Encode(v.Schema)
+	} else {
+		err = node.Encode(v.Bool)
+	}
+
+	return node, err
+}
+
+func (v *BoolOrSchema) UnmarshalYAML(node *yaml.Node) error {
+	var schema Schema
+
+	if node.Decode(&schema) == nil {
+		v.Schema = &schema
+		return nil
+	}
+
+	return node.Decode(&v.Bool)
+}
+
 var (
 	_ json.Marshaler   = BoolOrSchema{}
 	_ json.Unmarshaler = (*BoolOrSchema)(nil)
