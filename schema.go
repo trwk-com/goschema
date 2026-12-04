@@ -2,6 +2,9 @@ package schema
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
+	"reflect"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -34,7 +37,8 @@ type (
 		PatternProperties    SchemaMap     `json:"patternProperties,omitempty" yaml:"patternProperties,omitempty"`
 	}
 
-	Type string
+	Type   string
+	Format string
 
 	Schemas   []Schema
 	SchemaMap map[string]Schema
@@ -42,6 +46,10 @@ type (
 	BoolOrSchema struct {
 		Bool   bool
 		Schema *Schema
+	}
+
+	Schemater interface {
+		Schema() Schema
 	}
 )
 
@@ -54,6 +62,58 @@ const (
 	Object  Type = "object"
 	String  Type = "string"
 )
+
+func SchemaFor[T any]() Schema {
+	return SchemaOf(reflect.TypeFor[T]())
+}
+
+func SchemaOf(t reflect.Type) Schema {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	var inst = reflect.New(t).Elem()
+	if sch, ok := inst.Interface().(Schemater); ok {
+		return sch.Schema()
+	}
+
+	switch t.Kind() {
+	case reflect.Array:
+		items := SchemaOf(t.Elem())
+
+		return Schema{
+			Type:     Array,
+			Items:    &items,
+			MinItems: uint32(t.Len()),
+			MaxItems: uint32(t.Len()),
+		}
+	case reflect.Bool:
+		return Schema{
+			Type: Boolean,
+		}
+	case reflect.Float32:
+		return Schema{
+			Type:    Number,
+			Minimum: -math.MaxFloat32,
+			Maximum: math.MaxFloat32,
+		}
+	case reflect.Float64:
+		return Schema{
+			Type:    Number,
+			Minimum: -math.MaxFloat64,
+			Maximum: math.MaxFloat64,
+		}
+	case reflect.Slice:
+		items := SchemaOf(t.Elem())
+
+		return Schema{
+			Type:  Array,
+			Items: &items,
+		}
+	default:
+		panic(fmt.Errorf("cannot represent a %s as a json schema", t.String()))
+	}
+}
 
 func (v BoolOrSchema) MarshalJSON() ([]byte, error) {
 	if v.Schema != nil {
@@ -77,7 +137,7 @@ func (v *BoolOrSchema) UnmarshalJSON(data []byte) error {
 func (v BoolOrSchema) MarshalYAML() (any, error) {
 	var (
 		node yaml.Node
-		err error
+		err  error
 	)
 
 	if v.Schema != nil {
