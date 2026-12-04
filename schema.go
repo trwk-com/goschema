@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"reflect"
+	"time"
+	"uuid"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -28,6 +31,7 @@ type (
 		MinItems             uint32        `json:"minItems,omitempty" yaml:"minItems,omitempty"`
 		MaxItems             uint32        `json:"maxItems,omitempty" yaml:"maxItems,omitempty"`
 		UniqueItems          bool          `json:"uniqueItems,omitempty" yaml:"uniqueItems,omitempty"`
+		Format               Format        `json:"format,omitempty" yaml:"format,omitempty"`
 		MinLength            uint32        `json:"minLength,omitempty" yaml:"minLength,omitempty"`
 		MaxLength            uint32        `json:"maxLength,omitempty" yaml:"maxLength,omitempty"`
 		Pattern              string        `json:"pattern,omitempty" yaml:"pattern,omitempty"`
@@ -63,6 +67,16 @@ const (
 	String  Type = "string"
 )
 
+const (
+	Date     Format = "date"
+	DateTime Format = "date-time"
+	Int32    Format = "int32"
+	Int64    Format = "int64"
+	Time     Format = "time"
+	Uri      Format = "uri"
+	UUID     Format = "uuid"
+)
+
 func SchemaFor[T any]() Schema {
 	return SchemaOf(reflect.TypeFor[T]())
 }
@@ -75,6 +89,24 @@ func SchemaOf(t reflect.Type) Schema {
 	var inst = reflect.New(t).Elem()
 	if sch, ok := inst.Interface().(Schemater); ok {
 		return sch.Schema()
+	}
+
+	switch t {
+	case timeType:
+		return Schema{
+			Type:   String,
+			Format: DateTime,
+		}
+	case urlType:
+		return Schema{
+			Type:   String,
+			Format: Uri,
+		}
+	case uuidType:
+		return Schema{
+			Type:   String,
+			Format: UUID,
+		}
 	}
 
 	switch t.Kind() {
@@ -103,12 +135,58 @@ func SchemaOf(t reflect.Type) Schema {
 			Minimum: -math.MaxFloat64,
 			Maximum: math.MaxFloat64,
 		}
+	case reflect.Int16:
+		return Schema{
+			Type:    Integer,
+			Minimum: math.MinInt16,
+			Maximum: math.MaxInt16,
+		}
+	case reflect.Int32:
+		return Schema{
+			Type:    Integer,
+			Minimum: math.MinInt32,
+			Maximum: math.MaxInt32,
+		}
+	case reflect.Int64:
+		return Schema{
+			Type:    Integer,
+			Minimum: math.MinInt64,
+			Maximum: math.MaxInt64,
+		}
+	case reflect.Int8:
+		return Schema{
+			Type:    Integer,
+			Minimum: math.MinInt8,
+			Maximum: math.MaxInt8,
+		}
 	case reflect.Slice:
 		items := SchemaOf(t.Elem())
 
 		return Schema{
 			Type:  Array,
 			Items: &items,
+		}
+	case reflect.String:
+		return Schema{
+			Type: String,
+		}
+	case reflect.Uint16:
+		return Schema{
+			Type:    Integer,
+			Minimum: 0,
+			Maximum: math.MaxUint16,
+		}
+	case reflect.Uint32:
+		return Schema{
+			Type:    Integer,
+			Minimum: 0,
+			Maximum: math.MaxUint32,
+		}
+	case reflect.Uint8:
+		return Schema{
+			Type:    Integer,
+			Minimum: 0,
+			Maximum: math.MaxUint8,
 		}
 	default:
 		panic(fmt.Errorf("cannot represent a %s as a json schema", t.String()))
@@ -159,6 +237,12 @@ func (v *BoolOrSchema) UnmarshalYAML(node *yaml.Node) error {
 
 	return node.Decode(&v.Bool)
 }
+
+var (
+	timeType reflect.Type = reflect.TypeFor[time.Time]()
+	urlType  reflect.Type = reflect.TypeFor[url.URL]()
+	uuidType reflect.Type = reflect.TypeFor[uuid.UUID]()
+)
 
 var (
 	_ json.Marshaler   = BoolOrSchema{}
