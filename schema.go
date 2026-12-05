@@ -15,6 +15,8 @@ import (
 
 type (
 	Schema struct {
+		Schema               string        `json:"$schema,omitempty" yaml:"$schema,omitempty"`
+		ID                   string        `json:"$id,omitempty" yaml:"$id,omitempty"`
 		Ref                  string        `json:"$ref,omitempty" yaml:"$ref,omitempty"`
 		Title                string        `json:"title,omitempty" yaml:"title,omitempty"`
 		Description          string        `json:"description,omitempty" yaml:"description,omitempty"`
@@ -40,13 +42,13 @@ type (
 		Properties           SchemaMap     `json:"properties,omitempty" yaml:"properties,omitempty"`
 		AdditionalProperties *BoolOrSchema `json:"additionalProperties,omitempty" yaml:"additionalProperties,omitempty"`
 		PatternProperties    SchemaMap     `json:"patternProperties,omitempty" yaml:"patternProperties,omitempty"`
+		Definitions          SchemaMap     `json:"definitions,omitempty" yaml:"definitions,omitempty"`
 	}
 
 	Type   string
 	Format string
 
 	Schemas   []Schema
-	SchemaMap map[string]Schema
 
 	BoolOrSchema struct {
 		Bool   bool
@@ -54,7 +56,7 @@ type (
 	}
 
 	Schemater interface {
-		Schema(defs *SchemaDefs) Schema
+		Schema(repo *SchemaRepo) Schema
 	}
 )
 
@@ -78,24 +80,24 @@ const (
 	UUID     Format = "uuid"
 )
 
-func SchemaFor[T any](defs *SchemaDefs, noRef bool) (Schema, error) {
-	return SchemaOf(reflect.TypeFor[T](), defs, noRef)
+func SchemaFor[T any](repo *SchemaRepo, noRef bool) (Schema, error) {
+	return SchemaOf(reflect.TypeFor[T](), repo, noRef)
 }
 
-func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
+func SchemaOf(t reflect.Type, repo *SchemaRepo, noRef bool) (Schema, error) {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
-	if defs != nil && !noRef {
-		if ref := defs.RefOf(t); ref != "" {
+	if repo != nil && !noRef {
+		if ref := repo.RefOf(t); ref != "" {
 			return Schema{Ref: ref}, nil
 		}
 	}
 
 	var inst = reflect.New(t).Elem()
 	if sch, ok := inst.Interface().(Schemater); ok {
-		return sch.Schema(defs), nil
+		return sch.Schema(repo), nil
 	}
 
 	switch t {
@@ -118,7 +120,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 
 	switch t.Kind() {
 	case reflect.Array:
-		items, err := SchemaOf(t.Elem(), defs, false)
+		items, err := SchemaOf(t.Elem(), repo, false)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -170,12 +172,13 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 			Maximum: math.MaxInt8,
 		}, nil
 	case reflect.Map:
-		key, err := SchemaOf(t.Key(), defs, true)
+		// force the actual schema for the key since reference does not matter; type and pattern do
+		key, err := SchemaOf(t.Key(), repo, true)
 		if err != nil {
 			return Schema{}, err
 		}
 
-		item, err := SchemaOf(t.Elem(), defs, false)
+		item, err := SchemaOf(t.Elem(), repo, false)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -200,7 +203,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 			},
 		}, nil
 	case reflect.Slice:
-		items, err := SchemaOf(t.Elem(), defs, false)
+		items, err := SchemaOf(t.Elem(), repo, false)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -231,7 +234,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 				}
 
 				if tag == "" && fld.Anonymous {
-					base, err := SchemaOf(fld.Type, defs, false)
+					base, err := SchemaOf(fld.Type, repo, false)
 					if err != nil {
 						return Schema{}, err
 					}
@@ -246,7 +249,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 						res.Required = append(res.Required, tag)
 					}
 
-					ftyp, err := SchemaOf(fld.Type, defs, false)
+					ftyp, err := SchemaOf(fld.Type, repo, false)
 					if err != nil {
 						return Schema{}, fmt.Errorf("error reflecting schema of field '%s': %s", fld.Name, err.Error())
 					}
@@ -282,7 +285,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 			Maximum: math.MaxUint8,
 		}, nil
 	default:
-		return Schema{}, fmt.Errorf("cannot represent a %s as a json schema", t.String())
+		return Schema{}, fmt.Errorf("cannot map %s to a json schema", t.String())
 	}
 }
 
