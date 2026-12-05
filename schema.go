@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"reflect"
+	"strings"
 	"time"
 	"uuid"
 
@@ -77,18 +78,18 @@ const (
 	UUID     Format = "uuid"
 )
 
-func SchemaFor[T any]() Schema {
+func SchemaFor[T any]() (Schema, error) {
 	return SchemaOf(reflect.TypeFor[T]())
 }
 
-func SchemaOf(t reflect.Type) Schema {
+func SchemaOf(t reflect.Type) (Schema, error) {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
 	var inst = reflect.New(t).Elem()
 	if sch, ok := inst.Interface().(Schemater); ok {
-		return sch.Schema()
+		return sch.Schema(), nil
 	}
 
 	switch t {
@@ -96,100 +97,186 @@ func SchemaOf(t reflect.Type) Schema {
 		return Schema{
 			Type:   String,
 			Format: DateTime,
-		}
+		}, nil
 	case urlType:
 		return Schema{
 			Type:   String,
 			Format: Uri,
-		}
+		}, nil
 	case uuidType:
 		return Schema{
 			Type:   String,
 			Format: UUID,
-		}
+		}, nil
 	}
 
 	switch t.Kind() {
 	case reflect.Array:
-		items := SchemaOf(t.Elem())
+		items, err := SchemaOf(t.Elem())
+		if err != nil {
+			return Schema{}, err
+		}
 
 		return Schema{
 			Type:     Array,
 			Items:    &items,
 			MinItems: uint32(t.Len()),
 			MaxItems: uint32(t.Len()),
-		}
+		}, nil
 	case reflect.Bool:
 		return Schema{
 			Type: Boolean,
-		}
+		}, nil
 	case reflect.Float32:
 		return Schema{
 			Type:    Number,
 			Minimum: -math.MaxFloat32,
 			Maximum: math.MaxFloat32,
-		}
+		}, nil
 	case reflect.Float64:
 		return Schema{
 			Type:    Number,
 			Minimum: -math.MaxFloat64,
 			Maximum: math.MaxFloat64,
-		}
+		}, nil
 	case reflect.Int16:
 		return Schema{
 			Type:    Integer,
 			Minimum: math.MinInt16,
 			Maximum: math.MaxInt16,
-		}
+		}, nil
 	case reflect.Int32:
 		return Schema{
 			Type:    Integer,
 			Minimum: math.MinInt32,
 			Maximum: math.MaxInt32,
-		}
+		}, nil
 	case reflect.Int64:
 		return Schema{
 			Type:    Integer,
 			Minimum: math.MinInt64,
 			Maximum: math.MaxInt64,
-		}
+		}, nil
 	case reflect.Int8:
 		return Schema{
 			Type:    Integer,
 			Minimum: math.MinInt8,
 			Maximum: math.MaxInt8,
+		}, nil
+	case reflect.Map:
+		key, err := SchemaOf(t.Key())
+		if err != nil {
+			return Schema{}, err
 		}
+
+		item, err := SchemaOf(t.Elem())
+		if err != nil {
+			return Schema{}, err
+		}
+
+		if key.Type != String {
+			return Schema{}, fmt.Errorf("map key type must be a string")
+		}
+
+		if key.Pattern != "" {
+			return Schema{
+				Type: Object,
+				PatternProperties: SchemaMap{
+					key.Pattern: item,
+				},
+			}, nil
+		}
+
+		return Schema{
+			Type: Object,
+			AdditionalProperties: &BoolOrSchema{
+				Schema: &item,
+			},
+		}, nil
 	case reflect.Slice:
-		items := SchemaOf(t.Elem())
+		items, err := SchemaOf(t.Elem())
+		if err != nil {
+			return Schema{}, err
+		}
 
 		return Schema{
 			Type:  Array,
 			Items: &items,
-		}
+		}, nil
 	case reflect.String:
 		return Schema{
 			Type: String,
+		}, nil
+	case reflect.Struct:
+		var bases []Schema
+
+		res := Schema{
+			Type:       Object,
+			Properties: make(SchemaMap),
 		}
+
+		for fld := range t.Fields() {
+			if fld.IsExported() {
+				tag := fld.Tag.Get("json")
+				tag, opt := strings.CutSuffix(tag, ",omitempty")
+
+				if tag == "-" {
+					continue
+				}
+
+				if tag == "" && fld.Anonymous {
+					base, err := SchemaOf(fld.Type)
+					if err != nil {
+						return Schema{}, err
+					}
+
+					bases = append(bases, base)
+				} else {
+					if tag == "" {
+						tag = fld.Name
+					}
+
+					if !opt {
+						res.Required = append(res.Required, tag)
+					}
+
+					ftyp, err := SchemaOf(fld.Type)
+					if err != nil {
+						return Schema{}, fmt.Errorf("error reflecting schema of field '%s': %s", fld.Name, err.Error())
+					}
+
+					res.Properties[tag] = ftyp
+				}
+			}
+		}
+
+		if len(bases) > 0 {
+			return Schema{
+				AllOf: append(bases, res),
+			}, nil
+		}
+
+		return res, nil
 	case reflect.Uint16:
 		return Schema{
 			Type:    Integer,
 			Minimum: 0,
 			Maximum: math.MaxUint16,
-		}
+		}, nil
 	case reflect.Uint32:
 		return Schema{
 			Type:    Integer,
 			Minimum: 0,
 			Maximum: math.MaxUint32,
-		}
+		}, nil
 	case reflect.Uint8:
 		return Schema{
 			Type:    Integer,
 			Minimum: 0,
 			Maximum: math.MaxUint8,
-		}
+		}, nil
 	default:
-		panic(fmt.Errorf("cannot represent a %s as a json schema", t.String()))
+		return Schema{}, fmt.Errorf("cannot represent a %s as a json schema", t.String())
 	}
 }
 
