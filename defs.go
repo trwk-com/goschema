@@ -80,7 +80,7 @@ func (d *SchemaDefs) Add(name string, t reflect.Type) error {
 
 	d.typs[t] = name
 
-	sch, err := SchemaOf(t, d)
+	sch, err := SchemaOf(t, d, true)
 	if err != nil {
 		return err
 	}

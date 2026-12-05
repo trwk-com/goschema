@@ -54,7 +54,7 @@ type (
 	}
 
 	Schemater interface {
-		Schema() Schema
+		Schema(defs *SchemaDefs) Schema
 	}
 )
 
@@ -78,16 +78,16 @@ const (
 	UUID     Format = "uuid"
 )
 
-func SchemaFor[T any](defs *SchemaDefs) (Schema, error) {
-	return SchemaOf(reflect.TypeFor[T](), defs)
+func SchemaFor[T any](defs *SchemaDefs, noRef bool) (Schema, error) {
+	return SchemaOf(reflect.TypeFor[T](), defs, noRef)
 }
 
-func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
+func SchemaOf(t reflect.Type, defs *SchemaDefs, noRef bool) (Schema, error) {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
-	if defs != nil {
+	if defs != nil && !noRef {
 		if ref := defs.RefOf(t); ref != "" {
 			return Schema{Ref: ref}, nil
 		}
@@ -95,7 +95,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 
 	var inst = reflect.New(t).Elem()
 	if sch, ok := inst.Interface().(Schemater); ok {
-		return sch.Schema(), nil
+		return sch.Schema(defs), nil
 	}
 
 	switch t {
@@ -118,7 +118,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 
 	switch t.Kind() {
 	case reflect.Array:
-		items, err := SchemaOf(t.Elem(), defs)
+		items, err := SchemaOf(t.Elem(), defs, false)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -170,30 +170,25 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 			Maximum: math.MaxInt8,
 		}, nil
 	case reflect.Map:
-		key, err := SchemaOf(t.Key(), defs)
+		key, err := SchemaOf(t.Key(), defs, true)
 		if err != nil {
 			return Schema{}, err
 		}
 
-		item, err := SchemaOf(t.Elem(), defs)
+		item, err := SchemaOf(t.Elem(), defs, false)
 		if err != nil {
 			return Schema{}, err
 		}
 
-		keys := key
-		if key.Ref != "" {
-			keys, _ = defs.Ref(key.Ref)
-		}
-
-		if keys.Type != String {
+		if key.Type != String {
 			return Schema{}, fmt.Errorf("map key type must be a string")
 		}
 
-		if keys.Pattern != "" {
+		if key.Pattern != "" {
 			return Schema{
 				Type: Object,
 				PatternProperties: SchemaMap{
-					keys.Pattern: item,
+					key.Pattern: item,
 				},
 			}, nil
 		}
@@ -205,7 +200,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 			},
 		}, nil
 	case reflect.Slice:
-		items, err := SchemaOf(t.Elem(), defs)
+		items, err := SchemaOf(t.Elem(), defs, false)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -236,7 +231,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 				}
 
 				if tag == "" && fld.Anonymous {
-					base, err := SchemaOf(fld.Type, defs)
+					base, err := SchemaOf(fld.Type, defs, false)
 					if err != nil {
 						return Schema{}, err
 					}
@@ -251,7 +246,7 @@ func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 						res.Required = append(res.Required, tag)
 					}
 
-					ftyp, err := SchemaOf(fld.Type, defs)
+					ftyp, err := SchemaOf(fld.Type, defs, false)
 					if err != nil {
 						return Schema{}, fmt.Errorf("error reflecting schema of field '%s': %s", fld.Name, err.Error())
 					}
