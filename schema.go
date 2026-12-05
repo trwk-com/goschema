@@ -78,13 +78,19 @@ const (
 	UUID     Format = "uuid"
 )
 
-func SchemaFor[T any]() (Schema, error) {
-	return SchemaOf(reflect.TypeFor[T]())
+func SchemaFor[T any](defs *SchemaDefs) (Schema, error) {
+	return SchemaOf(reflect.TypeFor[T](), defs)
 }
 
-func SchemaOf(t reflect.Type) (Schema, error) {
+func SchemaOf(t reflect.Type, defs *SchemaDefs) (Schema, error) {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+
+	if defs != nil {
+		if ref := defs.RefOf(t); ref != "" {
+			return Schema{Ref: ref}, nil
+		}
 	}
 
 	var inst = reflect.New(t).Elem()
@@ -112,7 +118,7 @@ func SchemaOf(t reflect.Type) (Schema, error) {
 
 	switch t.Kind() {
 	case reflect.Array:
-		items, err := SchemaOf(t.Elem())
+		items, err := SchemaOf(t.Elem(), defs)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -164,25 +170,30 @@ func SchemaOf(t reflect.Type) (Schema, error) {
 			Maximum: math.MaxInt8,
 		}, nil
 	case reflect.Map:
-		key, err := SchemaOf(t.Key())
+		key, err := SchemaOf(t.Key(), defs)
 		if err != nil {
 			return Schema{}, err
 		}
 
-		item, err := SchemaOf(t.Elem())
+		item, err := SchemaOf(t.Elem(), defs)
 		if err != nil {
 			return Schema{}, err
 		}
 
-		if key.Type != String {
+		keys := key
+		if key.Ref != "" {
+			keys, _ = defs.Ref(key.Ref)
+		}
+
+		if keys.Type != String {
 			return Schema{}, fmt.Errorf("map key type must be a string")
 		}
 
-		if key.Pattern != "" {
+		if keys.Pattern != "" {
 			return Schema{
 				Type: Object,
 				PatternProperties: SchemaMap{
-					key.Pattern: item,
+					keys.Pattern: item,
 				},
 			}, nil
 		}
@@ -194,7 +205,7 @@ func SchemaOf(t reflect.Type) (Schema, error) {
 			},
 		}, nil
 	case reflect.Slice:
-		items, err := SchemaOf(t.Elem())
+		items, err := SchemaOf(t.Elem(), defs)
 		if err != nil {
 			return Schema{}, err
 		}
@@ -225,7 +236,7 @@ func SchemaOf(t reflect.Type) (Schema, error) {
 				}
 
 				if tag == "" && fld.Anonymous {
-					base, err := SchemaOf(fld.Type)
+					base, err := SchemaOf(fld.Type, defs)
 					if err != nil {
 						return Schema{}, err
 					}
@@ -240,7 +251,7 @@ func SchemaOf(t reflect.Type) (Schema, error) {
 						res.Required = append(res.Required, tag)
 					}
 
-					ftyp, err := SchemaOf(fld.Type)
+					ftyp, err := SchemaOf(fld.Type, defs)
 					if err != nil {
 						return Schema{}, fmt.Errorf("error reflecting schema of field '%s': %s", fld.Name, err.Error())
 					}
